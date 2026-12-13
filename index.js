@@ -1,4 +1,4 @@
-// dsh-code-prompt v0.2.0
+// dsh-code-prompt v0.2.1
 //
 // Purpose: shadow selected built-in tools per agent and append DSH-specific
 // guidance to their model-facing descriptions. `config.descriptions` can still
@@ -36,7 +36,8 @@ const RULES = [
 ].join('\n')
 
 /*
- * Official DSH 0.2.2-rc.3 tool descriptions (baseline for review).
+ * Official DSH 0.3.0-rc.1 tool descriptions (baseline for review).
+ * Byte-identical to 0.2.2-rc.3 through 0.3.0-rc.1; re-check on each DSH minor.
  * If upstream changes these, review and update ADDITIONS below.
  *
  * A2 appends ADDITIONS to these upstream texts; it does not copy them.
