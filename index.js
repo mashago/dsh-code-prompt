@@ -12,7 +12,9 @@
 // are preserved by spreading the original definition.
 //
 // The plugin is mounted globally (top-level profile row / --patch insert).
-// It affects every agent, including subagents. Missing tools are skipped.
+// It affects every agent, including subagents, unless `config.presets` narrows
+// it to Agents composed under the listed Agent presets. Missing tools are
+// skipped.
 
 export const name = 'dsh-code-prompt'
 export const inject = ['systemPrompt', 'tools']
@@ -25,6 +27,7 @@ const RULES = [
   '# Engineering rules',
   '',
   '- Do not add features, refactors, or "improvements" beyond what the task asks for. A bug fix does not need surrounding cleanup.',
+  '- Minimal change is not a smaller public surface: keep existing exports working, prefer standard-library calls over hand-rolled equivalents, and make the changed path enforce its own guarantees instead of relying on an unchanged helper.',
   '- Do not create helpers, utilities, or abstractions for one-time operations; three similar lines are better than a premature abstraction.',
   '- Do not add error handling, fallbacks, or validation for scenarios that cannot happen; validate only at system boundaries.',
   '- Before claiming completion, run the verification. If you cannot run it, say so explicitly; never present unverified work as done, and report failures with their output.',
@@ -116,22 +119,42 @@ const ADDITIONS = {
 
 export function apply(ctx, config = {}) {
   if (config.enabled === false) return
+  const appliesTo = presetFilter(config)
   if (config.rules === true) {
     ctx.systemPrompt.section({
       name: 'dsh-code-prompt:engineering-rules',
-      order: 100,
-      text: RULES,
+      // Behavior band: after first-party behavior guidance (order 100) and
+      // before the policy sections (PLAN_POLICY 500), with room for DSH to add
+      // more behavior text at 1xx-3xx without tying or reordering this one.
+      order: 400,
       interpolate: false,
+      text: context => (appliesTo(context.agent) ? RULES : ''),
     })
   }
-  if (config.toolDescriptions !== false) installToolDescriptions(ctx, config)
+  if (config.toolDescriptions !== false) installToolDescriptions(ctx, config, appliesTo)
   if (config.toolResults === true || (typeof config.toolResults === 'object' && config.toolResults !== null)) {
-    installToolResultShaping(ctx, config.toolResults)
+    installToolResultShaping(ctx, config.toolResults, appliesTo)
   }
-  if (config.environment === true) installEnvironmentContext(ctx)
+  if (config.environment === true) installEnvironmentContext(ctx, appliesTo)
 }
 
-function installToolDescriptions(ctx, config) {
+// `presets` narrows every feature to Agents composed under a listed Agent preset
+// (`agentPresets.composedPreset`, the same signal tool-cua and tool-schedule
+// read). Unset keeps the historical profile-wide behavior. With a list set, an
+// Agent whose composition has no preset — a profile without the preset
+// registry, or any deployment that does not compose presets — matches nothing.
+function presetFilter(config) {
+  if (!Array.isArray(config.presets)) return () => true
+  const wanted = new Set(config.presets.filter(id => typeof id === 'string' && id.length > 0))
+  return agent => {
+    const presetCtx = agent?.ctx
+    if (presetCtx === undefined) return false
+    const preset = presetCtx.get('agentPresets')?.composedPreset(presetCtx)
+    return preset !== undefined && wanted.has(preset)
+  }
+}
+
+function installToolDescriptions(ctx, config, appliesTo) {
   const additions = {
     ...ADDITIONS,
     ...(typeof config.additions === 'object' && config.additions !== null ? config.additions : {}),
@@ -140,17 +163,33 @@ function installToolDescriptions(ctx, config) {
     ? config.descriptions
     : {}
 
-  const installed = new WeakMap()
-  const install = agent => {
+  // A shadow is a full tool copy registered in the Agent's scope, so it outlives
+  // a preset switch. DSH lets a Session move presets until its first turn, and
+  // the Agent keeps its scope: a shadow installed while the Session still ran a
+  // listed preset would keep providing the tool to the new composition — and
+  // `tool-lockdown` masks only inherited tools, not the Agent's own
+  // registrations. Track the disposers and re-sync on every preset change.
+  const shadows = new Map()
+  const release = agent => {
+    const installed = shadows.get(agent)
+    if (installed === undefined) return
+    shadows.delete(agent)
+    for (const dispose of installed.values()) dispose()
+  }
+  const sync = agent => {
     const tools = agent?.ctx?.tools
     if (tools === undefined) return
+    if (!appliesTo(agent)) {
+      release(agent)
+      return
+    }
     // The agent object is the scope key (`scopeOf(agent.ctx) === agent`);
     // using it directly avoids importing a second dsh-scope instance.
     const scope = agent
-    let done = installed.get(agent)
+    let done = shadows.get(agent)
     if (done === undefined) {
-      done = new Set()
-      installed.set(agent, done)
+      done = new Map()
+      shadows.set(agent, done)
     }
     for (const toolName of new Set([...Object.keys(additions), ...Object.keys(replacements)])) {
       if (done.has(toolName)) continue
@@ -174,30 +213,36 @@ function installToolDescriptions(ctx, config) {
       // For additions, compare the tail so a second pass does not append twice.
       if (original.description === description
         || (useAddition && original.description.endsWith(`\n\n${suffix}`))) {
-        done.add(toolName)
+        done.set(toolName, () => {})
         continue
       }
 
       try {
-        tools.register({ ...original, description })
+        done.set(toolName, tools.register({ ...original, description }))
       } catch (error) {
         // A live 0.1.x session already holds a full-replacement shadow. There is
         // no public API to replace a scoped registration; the session keeps the
         // old text until a new session/restart. Swallowing this is intentional.
         if (!(error instanceof Error) || !error.message.includes('already registered in this scope')) throw error
+        done.set(toolName, () => {})
       }
-      done.add(toolName)
     }
   }
 
   // Headless registers tools globally before agent/created; web presets may
-  // register scoped tools later. agent/pre-step runs after the preset
-  // composition and before prompt assembly, so it is the fallback.
-  ctx.on('agent/created', ({ agent }) => install(agent))
+  // register scoped tools later. agent/pre-step runs after the step's ToolStep
+  // capture, so it can only repair later steps; a preset switch is what needs
+  // immediate repair, and the registry announces it as `agent-preset/selected`.
+  ctx.on('agent/created', ({ agent }) => sync(agent))
   ctx.on('agent/pre-step', (payload, next) => {
-    install(payload.agent)
+    sync(payload.agent)
     return next()
   })
+  ctx.on('agent-preset/selected', (sessionId) => {
+    const agent = ctx.get('agents')?.get?.(sessionId)
+    if (agent !== undefined) sync(agent)
+  })
+  ctx.on('agent/disposed', ({ agent }) => release(agent))
 }
 
 // B3: session-level environment facts that DSH does not already inject.
@@ -205,12 +250,13 @@ function installToolDescriptions(ctx, config) {
 // this adds platform, OS, shell, and whether the directory is inside a git
 // repository. Git state is recomputed per assembly so a mid-session `git init`,
 // `git clone`, or `.git` removal is reflected; platform/OS/shell are static.
-function installEnvironmentContext(ctx) {
+function installEnvironmentContext(ctx, appliesTo) {
   ctx.systemPrompt.context({
     name: 'dsh-code-prompt:environment',
     order: 105,
     interpolate: false,
     text: context => {
+      if (!appliesTo(context.agent)) return ''
       const session = context.agent?.session
       if (session === undefined) return ''
       const workingDirectory = ctx.get('workingDirectory')
@@ -262,7 +308,7 @@ function gitRoot(cwd) {
 // behavior. `accept` can replace content but cannot change `isError`; a
 // non-zero bash exit therefore stays `isError: false`, matching DSH's
 // existing shell contract. Both transforms are text-only and reversible.
-function installToolResultShaping(ctx, value) {
+function installToolResultShaping(ctx, value, appliesTo) {
   const options = value === true
     ? {}
     : (value !== null && typeof value === 'object' ? value : {})
@@ -272,6 +318,7 @@ function installToolResultShaping(ctx, value) {
 
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
+    if (!appliesTo(exec.agent)) return decision
     if (decision.kind !== 'accept' || Object.hasOwn(decision, 'value')) return decision
     try {
       const content = decision.content ?? result.content

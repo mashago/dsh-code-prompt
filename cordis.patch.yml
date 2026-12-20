@@ -1,7 +1,7 @@
 # dsh-code-prompt bundle layer
 #
 # Inserts the plugin globally. The plugin registers:
-# - a global system section `dsh-code-prompt:engineering-rules` (order 100);
+# - a global system section `dsh-code-prompt:engineering-rules` (order 400);
 # - per-agent tool-description shadows that append ADDITIONS to bash/read/edit/
 #   write, plus a Windows PowerShell 5.1 note for pwsh; `config.descriptions`
 #   can still fully replace a tool description;
@@ -9,9 +9,10 @@
 # - optional B3 environment context (platform/OS/shell/git repository).
 #
 # Every feature can be disabled per deployment by overriding this row's config
-# in the profile patch. `toolResults` is stopped after a no-gain A/B;
-# `environment` has a modest positive signal but is also off by default pending
-# a real web-session check.
+# in the profile patch. `presets` narrows every feature to Agents composed under
+# the listed Agent presets (e.g. `[standard]`); leave it out to cover every
+# Agent. `toolResults` is stopped after a no-gain A/B; `environment` has a modest
+# positive signal but is also off by default pending a real web-session check.
 - insert:
     - id: dsh-code-prompt
       name: dsh-code-prompt

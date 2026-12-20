@@ -15,7 +15,7 @@ filesystem semantics.
 
 | Feature | What it does | Default |
 |---|---|---|
-| A1 Engineering rules | Nine global rules: minimal change, no one-off abstraction, no impossible-scenario defenses, verify before done, diagnose before retry, parallel independent calls, confirm destructive actions, concise output, edit over rewrite | on |
+| A1 Engineering rules | Ten global rules: minimal change, keep the public surface and use built-ins, no one-off abstraction, no impossible-scenario defenses, verify before done, diagnose before retry, parallel independent calls, confirm destructive actions, concise output, edit over rewrite | on |
 | A2 Tool descriptions | Appends DSH-specific guidance to `bash`, `read`, `edit`, and `write`; adds a Windows PowerShell 5.1 note to `pwsh`. `descriptions` can fully replace a tool description instead | on |
 | B2 Result shaping | Front-loads shell exit codes and adds an edit no-match hint | off |
 | B3 Environment context | Adds platform, OS version, shell, and git repository to the session context | off |
@@ -61,6 +61,10 @@ The bundle installs one profile row:
 When overriding the row yourself, write all four keys. Options:
 
 - `enabled` — set `false` to disable the whole bundle.
+- `presets` — restrict every feature to Agents composed under the listed Agent
+  preset ids, e.g. `[standard]`. Leave it out to apply to every Agent. An Agent
+  whose composition has no preset (a profile without the preset registry, or a
+  deployment that does not compose presets) matches nothing.
 - `rules` — enable A1 with `true`.
 - `toolDescriptions` — set `false` to disable A2.
 - `descriptions` — per-tool **full replacement** text (0.1.x-compatible),
@@ -162,10 +166,11 @@ affiliated with Anthropic; Claude Code is a trademark of Anthropic PBC.
 
 ## 中文简介
 
-`dsh-code-prompt` 是一个 DSH bundle：9 条全局工程规则、4 个工具的描述追加
+`dsh-code-prompt` 是一个 DSH bundle：10 条全局工程规则、4 个工具的描述追加
 （`bash` / `read` / `edit` / `write`，另在 Windows 给 `pwsh` 追加 5.1 提示），
 以及默认关闭的工具结果整形和环境上下文。`descriptions` 可整段替换，
 `additions` 可覆盖追加文本。它不改工具实现、参数 schema、sandbox 或文件系统语义。
+`presets` 可把以上全部特性限制在指定 preset（如 `[standard]`），不配则维持对所有 Agent 生效。
 
 同一 provider 配置下开启 A1+A2 后，硬任务平均新增行 4.8 → 2.8，工具调用
 13.8 → 12.7，input 6,834 → 6,030，时长 21.6s → 17.2s；两臂均 36/36 通过。
