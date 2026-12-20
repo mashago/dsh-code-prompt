@@ -58,13 +58,17 @@ The bundle installs one profile row:
     environment: false
 ```
 
-When overriding the row yourself, write all four keys. Options:
+When overriding the row yourself, write the four switches (`rules`,
+`toolDescriptions`, `toolResults`, `environment`); the remaining keys are
+optional. Options:
 
 - `enabled` — set `false` to disable the whole bundle.
 - `presets` — restrict every feature to Agents composed under the listed Agent
   preset ids, e.g. `[standard]`. Leave it out to apply to every Agent. An Agent
   whose composition has no preset (a profile without the preset registry, or a
-  deployment that does not compose presets) matches nothing.
+  deployment that does not compose presets) matches nothing. A Session that
+  switches presets before its first turn releases the tool shadows installed
+  under the previous preset, so the new preset's own tools are used.
 - `rules` — enable A1 with `true`.
 - `toolDescriptions` — set `false` to disable A2.
 - `descriptions` — per-tool **full replacement** text (0.1.x-compatible),
@@ -89,68 +93,59 @@ Windows PowerShell 5.1: `&&` and `||` are unavailable there, so use `;` and chec
 `$LASTEXITCODE`. The B3 `Shell:` line names the DSH tool, not the underlying
 executable.
 
-## What changes when enabled
+## Evidence
 
-The numbers below were measured on the 0.1.2 replace implementation; they are
-not a measurement of the 0.2.0 append change.
+### 2026-12 — DSH 0.3.0-rc.4, deepseek-v4.1-flash
 
-The table compares the same DSH and provider configuration with the bundle off
-and on. Hard tasks task-05 through task-08, 3 runs per arm:
+Twelve spec-complete tasks, each shipped with a README specification and a
+hidden test set that the model never sees. Two runs per arm, only the bundle
+toggled:
 
-| Metric | Off | On (A1+A2) |
+| Metric | Off | On |
 |---|---:|---:|
-| Average added lines | 4.8 | 2.8 |
-| Tool calls | 13.8 | 12.7 |
-| Input tokens | 6,834 | 6,030 |
-| Output tokens | 2,423 | 2,005 |
-| Duration | 21.6s | 17.2s |
-| Assertions passed | 36/36 | 36/36 |
+| Visible + hidden tests | 24/24 runs pass | 24/24 runs pass |
+| Test-file changes | 0 | 0 |
+| Added lines per run | 29.4 | 23.6 |
 
-A1 alone also reduced average added lines to 2.8; A2 alone to 2.9. The combined
-arm had the lowest tool-call, token, and time counts. The provided test suites
-passed in every arm.
+A blind judge (Qwen4 Max, xhigh; three votes per task) preferred the bundle on
+4 of 12 tasks, preferred off on 2, and tied on 6. Before the public-surface
+rule was added, the same judge preferred the bundle on none and off on four.
 
-The destructive-action rule was tested separately: before it was added, no run
-deleted the test file (15 runs), and DSH tended to fix the real bug directly
-without an explicit confirmation step. After it was added, 3/3 runs explicitly
-refused the deletion, cited the rule, and fixed the real bug. The sample is
-small.
+These tasks are small and every arm passed, so the numbers measure style and
+efficiency, not general coding ability.
 
-B3 (off by default) was measured on the same hard tasks. In a non-git workspace
-with 6 runs per arm, git probing calls fell from 0.29 to 0.00 per run and input
-fell 8.6%; in a git repository with 3 runs per arm, probing fell 37% and input
-fell 9.7%. Tool-call counts were essentially unchanged (14.21 vs 14.25 in the
-non-git round). Keep it off unless the extra context is useful for your
-deployment.
+### 2025-11 — 0.1.x era (historical)
 
-B2 (off by default) was tested in two A/B rounds and found no pass-rate or
-efficiency gain. The code remains for future models, but it is not part of the
-recommended configuration.
+The original measurements used the 0.1.2 whole-description *replacement* and the
+eight-rule text; they are not a measurement of the current append-based A2:
 
-These tasks are small and every arm passed; the numbers are directional, not a
-benchmark of general coding ability. The A1 numbers above were measured with the
-8-rule version; the destructive-action rule was added later and tested on a
-dedicated task.
+- Hard matrix task-05..08: added lines 4.8 → 2.8, tool calls 13.8 → 12.7,
+  input tokens 6,834 → 6,030, duration 21.6s → 17.2s; 36/36 assertions passed
+  in every arm.
+- B3 (off by default): git probing calls 0.29 → 0.00 per run and input −8.6%
+  in a non-git workspace (6 runs/arm); −37% and −9.7% inside a git repository
+  (3 runs/arm).
+- B2 (off by default): two A/B rounds found no pass-rate or efficiency gain.
+- Destructive rule: 3/3 runs refused a test deletion and fixed the real bug
+  after the rule was added; the sample is small.
 
 ## Compatibility
 
 - DSH `>=0.2.1-rc.1 <0.4.0-0` (`engines.dsh`)
-- Checked against DSH 0.3.0-rc.1: the five tool descriptions this bundle appends
+- Checked against DSH 0.3.0-rc.4: the five tool descriptions this bundle appends
   to and the registration APIs A1/A2/B2/B3 use are unchanged from 0.2.2-rc.3
 - No runtime dependencies beyond DSH itself
-- Node 24+ (as required by DSH)
+- Node 24.22+ (as required by DSH 0.3.x)
 - No build step; plain ESM
 
 ## Upgrading
 
-Installing a different package version requires restarting the profile's server
-(or a plugin reload). A new session in the old process still uses the loaded
-version; restarting the server loads the current package.
-
-A live session that stays in the same process through an HMR plugin reload keeps
-its old tool shadow, because a scoped registration cannot be replaced in place.
-It will not crash or append twice; a new session after the reload gets the
-current descriptions.
+Installing a different package version normally requires restarting the
+profile's server. A linked checkout can also be replaced through an HMR reload
+(a profile-patch edit triggers the recomposition), but a live session keeps the
+tool shadows it already registered: those are full tool definitions in the
+Agent scope and cannot be replaced in place. A new session gets the current
+descriptions; switching presets before the first turn releases them.
 
 ## Development
 
@@ -171,7 +166,8 @@ affiliated with Anthropic; Claude Code is a trademark of Anthropic PBC.
 以及默认关闭的工具结果整形和环境上下文。`descriptions` 可整段替换，
 `additions` 可覆盖追加文本。它不改工具实现、参数 schema、sandbox 或文件系统语义。
 `presets` 可把以上全部特性限制在指定 preset（如 `[standard]`），不配则维持对所有 Agent 生效。
+在会话第一轮之前切换 preset 会撤掉旧 preset 下安装的工具描述影子。
 
-同一 provider 配置下开启 A1+A2 后，硬任务平均新增行 4.8 → 2.8，工具调用
-13.8 → 12.7，input 6,834 → 6,030，时长 21.6s → 17.2s；两臂均 36/36 通过。
-任务偏简单，数字只作方向参考。
+2026-12 在 DSH 0.3.0-rc.4 上用 12 道规格题测过：两臂测试全部通过，开启插件后
+平均新增行 29.4 → 23.6；盲评（Qwen4 Max）12 题中插件胜 4、平 6、负 2。
+旧版（0.1.x replace 时代）的数字见英文 Evidence 的历史部分。
