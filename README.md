@@ -131,9 +131,10 @@ eight-rule text; they are not a measurement of the current append-based A2:
 
 ## Compatibility
 
-- DSH `>=0.2.1-rc.1 <0.4.0-0` (`engines.dsh`)
-- Checked against DSH 0.3.0-rc.4: the five tool descriptions this bundle appends
-  to and the registration APIs A1/A2/B2/B3 use are unchanged from 0.2.2-rc.3
+- DSH `>=0.2.1-rc.1 <0.5.0-0` (`engines.dsh`)
+- Checked against DSH 0.3.0-rc.4 at runtime and 0.4.0-rc.1 by source review: the five
+  tool descriptions this bundle appends to and the registration APIs A1/A2/B2/B3 use
+  are unchanged from 0.2.2-rc.3
 - No runtime dependencies beyond DSH itself
 - Node 24.22+ (as required by DSH 0.3.x)
 - No build step; plain ESM
